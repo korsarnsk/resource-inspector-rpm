@@ -13,25 +13,41 @@
 #
 # Strict mode: any anomaly (incomplete release, checksum/signature mismatch,
 # unknown file name, inconsistent URLs, non-empty --site) exits non-zero so
-# the previously deployed site stays untouched.
+# the previously deployed site stays untouched. The only non-error is an empty
+# release set: the static site is published with empty channels and
+# manifest.json `releases: []` (right after the first static sync).
 #
 #   1. select releases: !draft && !prerelease && tag ^vX.Y.Z-N$, newest KEEP by
-#      `sort -V` (published releases with other tags: warning + skip);
+#      `sort -V` (published releases with other tags: warning + skip; none
+#      left: static-only site, exit 0);
 #   2. exactly 4 binary RPM + 4 .rpm.sha256 assets with the names derived from
 #      the tag; `sha256sum -c`; API asset `digest` (sha256:<hex>), when present;
 #   3. signature gate: every RPM verifies against the RPM-GPG-KEY-* file from
 #      --static (`rpm --checksig` in a temporary rpmdb with the key imported);
 #   4. channels by file name:
 #      resource-inspector-<V>-<R>[.cpanel].el{8,9}.x86_64.rpm → el<N>/<stock|cpanel>/x86_64/
-#   5. createrepo_c per channel + self-check (package count in primary.xml.gz);
+#   5. createrepo_c per channel + self-check (package count in the primary
+#      metadata, gzip or zstd — see "Metadata compression" below);
 #   6. README.md, index.html, *.repo and RPM-GPG-KEY-* copied to the site root;
 #      --pages-base-url must prefix every baseurl=/gpgkey= of the .repo files,
 #      be present in README/index.html, and README/index.html must carry the
 #      signing key fingerprint;
 #   7. manifest.json (schema 1).
 #
+# Metadata compression: el8/el9 dnf read gzipped metadata, so the primary/
+# filelists/other files are forced to gzip. createrepo_c 0.x does that by
+# default (`--compress-type` only names the compression of additional metadata);
+# since createrepo_c 1.0 (createrepo-c 1.2.1 on ubuntu-latest) the default became
+# zstd and only `--general-compress-type` covers primary/filelists/other. The
+# flag is chosen from `--help`; the value is `gz` (both versions reject "gzip"
+# with "Unknown/Unsupported compression type" despite their help text). The
+# self-check reads whatever appeared — `*primary*.xml.gz` via gzip, `*.xml.zst`
+# via the zstd CLI — so a zstd primary is verified, not silently missed.
+#
 # Test overrides (the defaults are the real tools):
-#   CREATEREPO_BIN    command run as `<bin> --checksum sha256 --database --compress-type gz <dir>`
+#   CREATEREPO_BIN    command run as `<bin> --checksum sha256 --database
+#                     <--general-compress-type gz | --compress-type gz> <dir>`;
+#                     its `--help` decides which flag (see above)
 #   RPM_CHECKSIG_BIN  command run as `<bin> <rpm>`; must print "digests signatures OK" (rc 0).
 #                     Skips the temporary rpmdb + key import; the key file must still be
 #                     a real PGP public key block.
@@ -182,13 +198,18 @@ for tag in "${TAGS[@]}"; do
         warn "published release '$tag': tag does not match vX.Y.Z-N — skipped"
     fi
 done
-(( ${#VALID_TAGS[@]} > 0 )) || die "no published release with a vX.Y.Z-N tag found"
-mapfile -t SORTED_TAGS < <(printf '%s\n' "${VALID_TAGS[@]}" | sort -Vr)
-SELECTED_TAGS=( "${SORTED_TAGS[@]:0:$KEEP}" )
-if (( ${#SORTED_TAGS[@]} > ${#SELECTED_TAGS[@]} )); then
-    info "${#SORTED_TAGS[@]} published releases, keeping the newest ${#SELECTED_TAGS[@]}"
+SELECTED_TAGS=()
+if (( ${#VALID_TAGS[@]} == 0 )); then
+    # Not an error: the static site must be publishable before the first release.
+    info "no published release with a vX.Y.Z-N tag yet — static site with empty channels (manifest releases: [])"
+else
+    mapfile -t SORTED_TAGS < <(printf '%s\n' "${VALID_TAGS[@]}" | sort -Vr)
+    SELECTED_TAGS=( "${SORTED_TAGS[@]:0:$KEEP}" )
+    if (( ${#SORTED_TAGS[@]} > ${#SELECTED_TAGS[@]} )); then
+        info "${#SORTED_TAGS[@]} published releases, keeping the newest ${#SELECTED_TAGS[@]}"
+    fi
+    info "selected: ${SELECTED_TAGS[*]}"
 fi
-info "selected: ${SELECTED_TAGS[*]}"
 
 # ── 2. Assets: names, download, checksums, digests ─────────────────────────
 declare -A REL_DIR=()       # tag → downloads/<tag>
@@ -289,20 +310,40 @@ for tag in "${SELECTED_TAGS[@]}"; do
 done
 
 # ── 5. repodata per channel + self-check ───────────────────────────────────
-# `gz`, not `gzip`: createrepo_c (0.20.1 on EL9) rejects "gzip" with
-# "Unknown/Unsupported compression type" despite its own help text; primary/
-# filelists/other are gzipped either way, the flag only names the additional
-# metadata compression (there is none here).
+# Metadata must stay gzip-compressed (el8/el9 dnf). createrepo_c 0.x gzips
+# primary/filelists/other by default and `--compress-type` only names the
+# compression of additional metadata; since createrepo_c 1.0 (createrepo-c
+# 1.2.1 on ubuntu-latest) the default became zstd and only
+# `--general-compress-type` covers primary/filelists/other — chosen via --help.
+# The value is `gz`, not `gzip`: both versions reject "gzip" with
+# "Unknown/Unsupported compression type" despite their help text.
+CREATEREPO_ARGS=(--checksum sha256 --database)
+if "$CREATEREPO_BIN" --help 2>&1 | grep -q -- '--general-compress-type'; then
+    CREATEREPO_ARGS+=(--general-compress-type gz)
+else
+    CREATEREPO_ARGS+=(--compress-type gz)
+fi
+info "createrepo: $CREATEREPO_BIN ${CREATEREPO_ARGS[*]}"
 for ch in "${CHANNELS[@]}"; do
-    "$CREATEREPO_BIN" --checksum sha256 --database --compress-type gz "$SITE/$ch/x86_64" \
+    "$CREATEREPO_BIN" "${CREATEREPO_ARGS[@]}" "$SITE/$ch/x86_64" \
         || die "createrepo failed for channel $ch"
     [[ -f "$SITE/$ch/x86_64/repodata/repomd.xml" ]] || die "repomd.xml missing for channel $ch"
-    primary="$(ls "$SITE/$ch/x86_64"/repodata/*primary*.xml.gz 2>/dev/null | head -n 1)"
-    [[ -n "$primary" ]] || die "primary.xml.gz missing for channel $ch"
-    listed="$(gzip -dc "$primary" | grep -c '<package ' || true)"
+    # The primary metadata as it was actually written: gzip (the intended
+    # output) or zstd (createrepo_c >= 1.0 default). `find … -print -quit`
+    # instead of an `ls` glob — a failed glob would exit 2 silently under pipefail.
+    primary="$(find "$SITE/$ch/x86_64/repodata" -maxdepth 1 -type f \
+        \( -name '*primary*.xml.gz' -o -name '*primary*.xml.zst' \) -print -quit 2>/dev/null || true)"
+    [[ -n "$primary" ]] || die "primary metadata (*primary*.xml.gz | *.xml.zst) missing for channel $ch"
+    case "$primary" in
+        *.xml.zst)
+            command -v zstd >/dev/null 2>&1 || die "zstd is required to read ${primary#$SITE/}"
+            listed="$(zstd -dc -- "$primary" | grep -c '<package ' || true)" ;;
+        *)
+            listed="$(gzip -dc -- "$primary" | grep -c '<package ' || true)" ;;
+    esac
     (( listed == ${CHANNEL_COUNT["$ch"]} )) \
         || die "channel $ch: repodata lists $listed packages, directory holds ${CHANNEL_COUNT["$ch"]}"
-    info "channel $ch: ${CHANNEL_COUNT["$ch"]} package(s), repodata OK"
+    info "channel $ch: ${CHANNEL_COUNT["$ch"]} package(s), repodata OK (${primary##*/})"
 done
 
 # ── 6b. Static files into the site root ────────────────────────────────────
@@ -340,13 +381,17 @@ for tag in "${SELECTED_TAGS[@]}"; do
         > "$WORK/manifest/$(printf '%03d' "$idx")-$tag.json"
     idx=$(( idx + 1 ))
 done
+releases_json="[]"
+if (( ${#SELECTED_TAGS[@]} > 0 )); then
+    releases_json="$(jq -s '.' "$WORK"/manifest/*.json)"
+fi
 jq -n \
     --arg generated_at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
     --argjson keep "$KEEP" \
     --arg gpg_key_url "$GPG_KEY_URL" \
     --arg gpg_fingerprint "$KEY_FPR" \
     --argjson channels "$(printf '%s\n' "${CHANNELS[@]}" | jq -R . | jq -s .)" \
-    --argjson releases "$(jq -s '.' "$WORK"/manifest/*.json)" \
+    --argjson releases "$releases_json" \
     '{schema: 1, package: "resource-inspector", generated_at: $generated_at, keep: $keep,
       gpg_key_url: $gpg_key_url, gpg_fingerprint: $gpg_fingerprint, channels: $channels, releases: $releases}' \
     > "$SITE/manifest.json"
