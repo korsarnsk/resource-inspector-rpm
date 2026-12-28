@@ -27,11 +27,13 @@ dnf install resource-inspector</pre>
 <h2>Install — stock AlmaLinux / RHEL (no cPanel)</h2>
 <pre>curl -fsSL https://korsarnsk.github.io/resource-inspector-rpm/resource-inspector-stock.repo \
     -o /etc/yum.repos.d/resource-inspector.repo
-dnf install --setopt=tsflags=nodeps resource-inspector</pre>
+dnf download resource-inspector
+rpm -ivh --nodeps ./resource-inspector-*.rpm</pre>
 <p>Both <code>.repo</code> files install to the same path, so only one variant can be active on a host —
 pick the one that matches the server. The stock package still carries an automatic
 <code>Requires</code> on the cPanel Perl interpreter (until 2.0.0-17), which a stock host cannot
-satisfy; hence <code>--setopt=tsflags=nodeps</code> for the stock variant only.</p>
+satisfy; dnf's dependency solver will reject it regardless of <code>tsflags</code>, so download the
+RPM and install it with <code>rpm -ivh --nodeps</code> for the stock variant only.</p>
 
 <h2>Update</h2>
 <pre>dnf update resource-inspector</pre>

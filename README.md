@@ -25,14 +25,16 @@ dnf install resource-inspector
 ```bash
 curl -fsSL https://korsarnsk.github.io/resource-inspector-rpm/resource-inspector-stock.repo \
     -o /etc/yum.repos.d/resource-inspector.repo
-dnf install --setopt=tsflags=nodeps resource-inspector
+dnf download resource-inspector
+rpm -ivh --nodeps ./resource-inspector-*.rpm
 ```
 
 Both `.repo` files install to the same path, so only one variant can be
 active on a host — pick the one that matches the server. The stock package
 still carries an automatic `Requires` on the cPanel Perl interpreter (until
-2.0.0-17), which a stock host cannot satisfy; hence `--setopt=tsflags=nodeps`
-for the stock variant only.
+2.0.0-17), which a stock host cannot satisfy; dnf's dependency solver will
+reject it regardless of `tsflags`, so download the RPM and install it with
+`rpm -ivh --nodeps` for the stock variant only.
 
 ## Update
 
