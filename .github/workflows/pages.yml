@@ -1,0 +1,92 @@
+# GitHub Pages artifact for the public RPM repository.
+#
+# Runs when a release is published in this repository (publish_rpm_repo.sh in
+# the private repo creates the release as draft, uploads the assets and
+# publishes it last) or manually. scripts/build_site.sh takes the assets of
+# the newest KEEP releases, verifies signatures/checksums, lays the packages
+# out into per-channel directories, generates repodata + manifest.json and
+# copies the static files from main. Any anomaly fails the job — the
+# previously deployed site stays untouched.
+#
+# No secrets are used: the read-only GITHUB_TOKEN is enough (public repo,
+# releases are readable). Binary packages live only in Releases, never in git.
+name: pages
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      keep:
+        description: Number of newest releases to keep in the Pages artifact
+        required: false
+        default: "3"
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+env:
+  KEEP_DEFAULT: "3"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Install tooling
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y createrepo-c rpm
+
+      - name: Configure Pages
+        id: pages
+        uses: actions/configure-pages@v5
+
+      - name: Fetch release index
+        env:
+          GH_TOKEN: ${{ github.token }}
+          # GH_REPO is a gh-CLI variable GitHub Actions does not set (only
+          # GITHUB_REPOSITORY exists); without it "repos/$GH_REPO/…" would 404.
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          gh api --paginate --slurp "repos/$GH_REPO/releases?per_page=100" | jq 'add' > releases.json
+
+      - name: Build site
+        run: |
+          set -euo pipefail
+          KEEP="${{ inputs.keep || env.KEEP_DEFAULT }}"
+          bash scripts/build_site.sh \
+            --releases-json releases.json \
+            --downloads "$RUNNER_TEMP/downloads" \
+            --site "$RUNNER_TEMP/site" \
+            --static . \
+            --keep "$KEEP" \
+            --pages-base-url "${{ steps.pages.outputs.base_url }}"
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: ${{ runner.temp }}/site
+          retention-days: 1
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

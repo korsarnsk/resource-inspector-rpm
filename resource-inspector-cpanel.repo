@@ -1,0 +1,17 @@
+# Resource Inspector — RPM repository for cPanel / WHM hosts
+# (AlmaLinux / RHEL 8 and 9, x86_64).
+#
+# Install this file as /etc/yum.repos.d/resource-inspector.repo — the SAME
+# path is used by resource-inspector-stock.repo, so only one of the two
+# variants can be active on a host. On a cPanel server use THIS file.
+#
+# Packages are signed; the signing key is fetched from gpgkey below.
+[resource-inspector-cpanel]
+name=Resource Inspector (cPanel, el$releasever)
+baseurl=https://korsarnsk.github.io/resource-inspector-rpm/el$releasever/cpanel/$basearch/
+enabled=1
+gpgcheck=1
+repo_gpgcheck=0
+gpgkey=https://korsarnsk.github.io/resource-inspector-rpm/RPM-GPG-KEY-resource-inspector
+metadata_expire=3600
+skip_if_unavailable=True

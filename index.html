@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Resource Inspector — RPM repository</title>
+</head>
+<body>
+<h1>Resource Inspector — RPM repository</h1>
+<p>Public dnf/yum repository of <strong>Resource Inspector</strong>, a WHM plugin for
+per-user resource monitoring (CPU, memory, disk I/O, HTTP) on cPanel/WHM servers and on
+stock AlmaLinux / RHEL 8 and 9 (x86_64) hosts.</p>
+<ul>
+  <li>Package name: <code>resource-inspector</code> — binary RPMs only, no source RPMs are published.</li>
+  <li>Every package is GPG-signed; the repository enforces <code>gpgcheck=1</code>.</li>
+  <li>Each channel (<code>el8</code>/<code>el9</code> × <code>cpanel</code>/<code>stock</code>) keeps the current
+      release plus the two previous ones; older builds stay available under
+      <a href="https://github.com/korsarnsk/resource-inspector-rpm/releases">Releases</a>.</li>
+  <li><a href="manifest.json">manifest.json</a> lists the published releases, channels, sizes and SHA-256 checksums.</li>
+</ul>
+
+<h2>Install — cPanel / WHM host</h2>
+<pre>curl -fsSL https://korsarnsk.github.io/resource-inspector-rpm/resource-inspector-cpanel.repo \
+    -o /etc/yum.repos.d/resource-inspector.repo
+dnf install resource-inspector</pre>
+
+<h2>Install — stock AlmaLinux / RHEL (no cPanel)</h2>
+<pre>curl -fsSL https://korsarnsk.github.io/resource-inspector-rpm/resource-inspector-stock.repo \
+    -o /etc/yum.repos.d/resource-inspector.repo
+dnf install --setopt=tsflags=nodeps resource-inspector</pre>
+<p>Both <code>.repo</code> files install to the same path, so only one variant can be active on a host —
+pick the one that matches the server. The stock package still carries an automatic
+<code>Requires</code> on the cPanel Perl interpreter (until 2.0.0-17), which a stock host cannot
+satisfy; hence <code>--setopt=tsflags=nodeps</code> for the stock variant only.</p>
+
+<h2>Update</h2>
+<pre>dnf update resource-inspector</pre>
+
+<h2>Rollback</h2>
+<pre>dnf downgrade resource-inspector-&lt;NVR&gt;</pre>
+<p>for example <code>dnf downgrade resource-inspector-2.0.0-16.el9</code>. Rollback works inside the
+publication window (the last 3 releases); older builds are available under
+<a href="https://github.com/korsarnsk/resource-inspector-rpm/releases">Releases</a> for a manual <code>rpm -Uvh</code>.</p>
+
+<h2>Before the first install: clean install only</h2>
+<p>Resource Inspector does not upgrade the previously shipped package. On a host that still has it,
+remove it first:</p>
+<pre>rpm -e panellium-resource-observability
+rm -rf /opt/panellium-resource-observability
+rm -rf /var/lib/panellium-resource-observability</pre>
+<p>This is a clean install: the collected history, the API token and the license activation are
+<strong>not</strong> carried over. The plugin starts with an empty database and the license has to be
+activated again.</p>
+
+<h2>Signing key</h2>
+<ul>
+  <li>Key file: <a href="RPM-GPG-KEY-resource-inspector">RPM-GPG-KEY-resource-inspector</a></li>
+  <li>Fingerprint: <code>87C3F9537E51E6DAC9D1E25EDA6C511D6A91B817</code></li>
+</ul>
+<p>To verify a manually downloaded package:</p>
+<pre>rpm --import https://korsarnsk.github.io/resource-inspector-rpm/RPM-GPG-KEY-resource-inspector
+rpm --checksig resource-inspector-&lt;NVR&gt;.rpm</pre>
+<p><code>resource-inspector-&lt;NVR&gt;.rpm: digests signatures OK</code> means the package is intact and
+signed by the key above.</p>
+<p>The <code>.repo</code> files use <code>gpgcheck=1</code> (every package is verified against the key) and
+<code>repo_gpgcheck=0</code>: the repository metadata itself is not signed separately — it is served over
+HTTPS only.</p>
+
+<h2>Troubleshooting</h2>
+<ul>
+  <li>Metadata is refreshed hourly (<code>metadata_expire=3600</code>); to force a refresh run
+      <code>dnf clean all</code> followed by
+      <code>dnf makecache --disablerepo='*' --enablerepo='resource-inspector*'</code>.</li>
+  <li>The repository is marked <code>skip_if_unavailable=True</code>: a GitHub outage never breaks
+      <code>dnf update</code> on the host — the plugin repository is skipped with a warning until it is
+      reachable again.</li>
+  <li><code>dnf repolist -v resource-inspector*</code> shows the repository IDs in use; exactly one of
+      <code>resource-inspector-cpanel</code> / <code>resource-inspector-stock</code> must be enabled.</li>
+</ul>
+</body>
+</html>
